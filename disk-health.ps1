@@ -35,18 +35,33 @@ $diskReports = foreach ($physicalDisk in Get-PhysicalDisk) {
 Write-Host "`n=== Disk health (WearPercent = % of rated life used, 0 = new) ===" -ForegroundColor Cyan
 $diskReports | Format-Table -AutoSize
 
-$smartctl = Get-Command smartctl -ErrorAction SilentlyContinue
-if (-not $smartctl) {
+$smartctlPath = (Get-Command smartctl -ErrorAction SilentlyContinue).Source
+$defaultSmartctlPath = Join-Path $env:ProgramFiles 'smartmontools\bin\smartctl.exe'
+if (-not $smartctlPath -and (Test-Path $defaultSmartctlPath)) {
+  $smartctlPath = $defaultSmartctlPath
+}
+if (-not $smartctlPath) {
   Write-Host "Tip: install smartmontools (winget install smartmontools) for total bytes written." -ForegroundColor DarkGray
   return
 }
 
 Write-Host "=== smartctl detail ===" -ForegroundColor Cyan
-$scanLines = & smartctl --scan
+$scanLines = & $smartctlPath --scan
+$smartFieldPattern = 'Model Number|Device Model|SMART overall-health|Percentage Used|Data Units Written|' +
+  'Temperature:|Power On Hours|Media and Data Integrity Errors|Wear_Leveling|Total_LBAs_Written|' +
+  'Media_Wearout|Power_On_Hours|Reallocated_Sector|Temperature_Celsius'
+$shownDeviceCount = 0
 foreach ($scanLine in $scanLines) {
   $devicePath = ($scanLine -split '\s+')[0]
-  Write-Host "`n--- $devicePath ---" -ForegroundColor Yellow
-  $smartOutput = & smartctl -a $devicePath
-  $smartOutput | Select-String -Pattern 'Model Number|Device Model|Percentage Used|Data Units Written|Wear_Leveling|Total_LBAs_Written|Media_Wearout|SMART overall-health' |
+  $smartFields = & $smartctlPath -a $devicePath | Select-String -Pattern $smartFieldPattern |
     ForEach-Object { $_.Line.Trim() }
+  if (-not $smartFields) {
+    continue
+  }
+  $shownDeviceCount++
+  Write-Host "`n--- $devicePath ---" -ForegroundColor Yellow
+  $smartFields
+}
+if ($shownDeviceCount -eq 0) {
+  Write-Host "No SMART data readable. Run from an administrator terminal." -ForegroundColor DarkGray
 }
